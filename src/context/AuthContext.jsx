@@ -54,7 +54,7 @@ const handleLogin = async (username, password) => {
    if (request.status === HttpStatusCode.Ok) {
   
   localStorage.setItem("token", request.data.token);
-  // router("/home");
+  router("/home");
 }
 return request;   // return the response
 
