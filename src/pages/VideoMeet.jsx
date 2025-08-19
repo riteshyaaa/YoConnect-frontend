@@ -63,33 +63,108 @@ export default function VideoMeetComponent() {
 
 
     // }
-    // useEffect(() => {
-    //     socketRef.current = io(server_url);
-    //     socketRef.current.on("connect", () => {
-    //         console.log("connected to socket server", socketRef.current.id);
-    //     });
+    
 
-    //     socketRef.current.on("me", (id) => {
-    //         socketIdRef.current = id;
-    //     });
+    //TODO
+    const gotMessageFromServer = (message) => {
+        console.log("Message from server: ", message);
+    }
+    //TODO
+    let addMessage  = (message) => {
+        setMessages((prevMessages) => [...prevMessages, message]);
+    }
+    const connectToSocketServer = () => {
+         socketRef.current = io(server_url, {secure: false});
+         socketRef.current.on("signal",gotMessageFromServer);
+         socketRef.current.on("connect", () => {
+           
+            console.log("connected to socket server", socketRef.current.id);
+            socketRef.current.emit("join-call", window.location.href);
+            socketRef.current =  socketRef.current.id;
+            socketRef.current.on("chat-message", addMessage);
+            socketRef.current.on("user-left", (id) => {
+                setVideos((prevVideos) => prevVideos.filter(video => video.socketIdRef !== id));
+            })
+            socketRef.current.on("user-joined", (id, clients) => {
+                clients.forEach((socketListId) => {
+                    connections[socketListId] = new RTCPeerConnection(peerConfigConnections);
+                    connections[socketListId].onicecandidate = (event) => {
+                        if (event.candidate) {
+                            socketRef.current.emit("signal", {
+                                type: "ice-candidate",
+                                candidate: event.candidate,
+                                to: socketListId
+                            });
+                        }
+                    };
 
-    //     socketRef.current.on("newUser", (newUserSocketId) => {
-    //         console.log("New user joined: ", newUserSocketId);
-    //         setVideos((prevVideos) => [...prevVideos, newUserSocketId]);
-    //     });
+                    //update the stream
+                     connections[socketListId].onaddstream = (event) => {
+                        console.log("BEFORE:", videoRef.current);
+                        console.log("FINDING ID: ", socketListId);
 
-    //     socketRef.current.on("userDisconnected", (socketId) => {
-    //         console.log("User disconnected: ", socketId);
-    //         setVideos((prevVideos) => prevVideos.filter(video => video !== socketId));
-    //     });
+                        let videoExists = videoRef.current.find(video => video.socketId === socketListId);
 
-    //     return () => {
-    //         socketRef.current.disconnect();
-    //     };
-    // }, [ ]);
+                        if (videoExists) {
+                            console.log("FOUND EXISTING");
 
-    const getUserMediaSuccess = (stream) => {
-        localVideoref.current.srcObject = stream;
+                            // Update the stream of the existing video
+                            setVideos(videos => {
+                                const updatedVideos = videos.map(video =>
+                                    video.socketId === socketListId ? { ...video, stream: event.stream } : video
+                                );
+                                videoRef.current = updatedVideos;
+                                return updatedVideos;
+                            });
+                        } else {
+                            // Create a new video
+                            console.log("CREATING NEW");
+                            let newVideo = {
+                                socketId: socketListId,
+                                stream: event.stream,
+                                autoplay: true,
+                                playsinline: true
+                            };
+
+                            setVideos(videos => {
+                                const updatedVideos = [...videos, newVideo];
+                                videoRef.current = updatedVideos;
+                                return updatedVideos;
+                            });
+                        }
+                    };
+                      // Add the local video stream
+                    if (window.localStream !== undefined && window.localStream !== null) {
+                        connections[socketListId].addStream(window.localStream)
+                    } else {
+                       //TODO BLACKSILENCE
+                    }
+                });
+                
+                if (id === socketIdRef.current) {
+                    for (let id2 in connections) {
+                        if (id2 === socketIdRef.current) continue
+
+                          try {
+                            connections[id2].addStream(window.localStream)
+                        } catch (e) { }
+                        connections[id2].createOffer().then((description) => {
+                            connections[id2].setLocalDescription(description)
+                                .then(() => {
+                                    socketRef.current.emit('signal', id2, JSON.stringify({ 'sdp': connections[id2].localDescription }))
+                                })
+                                .catch(e => console.log(e))
+                        })
+
+                    }
+                }
+                });
+            });
+         };
+    
+
+    const getUserMediaSuccess = () => {
+        // localVideoref.current.srcObject = stream;
     }
   let getUserMedia = () => {
         if ((video && videoAvailable) || (audio && audioAvailable)) {
@@ -113,9 +188,6 @@ export default function VideoMeetComponent() {
    }, [video, audio,])
 
     
-
-
-
     const getUserPermission = async() => {
         try {
              const  videoPermission =await  navigator.mediaDevices.getUserMedia({video: true})
@@ -163,7 +235,7 @@ export default function VideoMeetComponent() {
     const getMedia =  () => {
         setVideo(setVideoAvailable);
         setAudio(setAudioAvailable)
-        // connnectToSocket()
+        connectToSocketServer()
     }
 
    const connect = () => {
